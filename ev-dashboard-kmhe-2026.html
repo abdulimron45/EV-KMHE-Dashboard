@@ -1,0 +1,955 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>EV Monitor Dashboard</title>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet"/>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
+
+  <style>
+    #overlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(0,0,0,0.4);
+      opacity: 0;
+      visibility: hidden;
+      transition: 0.3s;
+      z-index: 998;
+    }
+
+    #overlay.active {
+      opacity: 1;
+      visibility: visible;
+    }
+
+    :root {
+      --bg:       #0b0f1a;
+      --surface:  #111827;
+      --card:     #1a2235;
+      --border:   #1f2d44;
+      --accent:   #087f8c;
+      --accent2:  #00ff9d;
+      --warn:     #ffb800;
+      --danger:   #ff4d6d;
+      --text:     #e2e8f0;
+      --muted:    #64748b;
+      --font-ui:  'DM Sans', sans-serif;
+      --font-num: 'Space Mono', monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-ui);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    #menu-toggle {
+      display: none;
+    }
+
+    /* ── scrollbar ── */
+    ::-webkit-scrollbar { width: 5px; }
+    ::-webkit-scrollbar-track { background: var(--surface); }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+    /* ── layout ── */
+    .layout { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
+
+    /* ── sidebar ── */
+    .sidebar {
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      padding: 24px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+    }
+
+    .logo {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 8px 20px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 8px;
+    }
+
+    .logo-icon {
+      width: 32px; height: 32px;
+      background: var(--accent);
+      border-radius: 8px;
+      display: flex; align-items: center; justify-content: center;
+    }
+
+    .logo-icon svg { width: 18px; height: 18px; }
+
+    .logo-text {
+      font-family: var(--font-num);
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
+      letter-spacing: 1px;
+    }
+
+    .logo-sub { font-size: 10px; color: var(--muted); margin-top: 1px; }
+
+    .nav-label {
+      font-size: 10px;
+      color: var(--muted);
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+      padding: 12px 8px 4px;
+    }
+
+    .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      color: var(--muted);
+      cursor: pointer;
+      transition: all .2s;
+      border: 1px solid transparent;
+    }
+
+    .nav-item:hover { background: var(--card); color: var(--text); }
+    .nav-item.active {
+      background: rgba(0,229,255,.08);
+      color: var(--accent);
+      border-color: rgba(0,229,255,.2);
+    }
+
+    .nav-item svg { width: 16px; height: 16px; flex-shrink: 0; }
+
+    .sidebar-footer {
+      margin-top: auto;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+    }
+
+    .vehicle-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+    }
+
+    .vehicle-name { font-size: 13px; font-weight: 500; }
+    .vehicle-id { font-size: 11px; color: var(--muted); font-family: var(--font-num); margin-top: 2px; }
+
+    .bat-mini { margin-top: 10px; }
+    .bat-mini-label { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+    .bat-mini-track { height: 5px; background: var(--border); border-radius: 3px; overflow: hidden; }
+    .bat-mini-fill { height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--accent2), var(--accent)); transition: width .8s; }
+
+    /* ── main ── */
+    .main { padding: 24px; overflow-y: auto; }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 24px;
+    }
+
+    .page-title { font-size: 18px; font-weight: 600; }
+    .page-sub { font-size: 13px; color: var(--muted); margin-top: 2px; }
+
+    .status-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 8px 16px;
+      font-size: 12px;
+      font-family: var(--font-num);
+    }
+
+    .pulse {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--accent2);
+      animation: blink 1.4s ease-in-out infinite;
+      flex-shrink: 0;
+      aspect-ratio: 1/1;
+    }
+
+    @keyframes blink { 0%,100%{opacity:1;box-shadow:0 0 0 0 rgba(0,255,157,.4)} 50%{opacity:.6;box-shadow:0 0 0 5px rgba(0,255,157,0)} }
+
+    /* ── metric cards ── */
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+
+    .metric {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+      position: relative;
+      overflow: hidden;
+      transition: border-color .2s;
+    }
+
+    .metric::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 2px;
+    }
+
+    .metric.speed::before  { background: var(--accent); }
+    .metric.volt::before   { background: var(--warn); }
+    .metric.curr::before   { background: var(--accent2); }
+    .metric.energy::before { background: #a78bfa; }
+
+    .metric:hover { border-color: rgba(255,255,255,.15); }
+
+    .metric-icon {
+      width: 32px; height: 32px;
+      border-radius: 8px;
+      display: flex; align-items: center; justify-content: center;
+      margin-bottom: 12px;
+    }
+
+    .metric-icon svg { width: 16px; height: 16px; }
+    .metric.speed  .metric-icon { background: rgba(0,229,255,.12); color: var(--accent); }
+    .metric.volt   .metric-icon { background: rgba(255,184,0,.12);  color: var(--warn); }
+    .metric.curr   .metric-icon { background: rgba(0,255,157,.12);  color: var(--accent2); }
+    .metric.energy .metric-icon { background: rgba(167,139,250,.12); color: #a78bfa; }
+
+    .metric-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+
+    .metric-value {
+      font-family: var(--font-num);
+      font-size: 28px;
+      font-weight: 700;
+      line-height: 1.1;
+      margin: 4px 0;
+    }
+
+    .metric.speed  .metric-value { color: var(--accent); }
+    .metric.volt   .metric-value { color: var(--warn); }
+    .metric.curr   .metric-value { color: var(--accent2); }
+    .metric.energy .metric-value { color: #a78bfa; }
+
+    .metric-unit { font-size: 11px; color: var(--muted); }
+
+    .metric-badge {
+      position: absolute;
+      top: 14px; right: 14px;
+      font-size: 10px;
+      padding: 3px 8px;
+      border-radius: 20px;
+      font-family: var(--font-num);
+    }
+
+    .badge-up   { background: rgba(0,255,157,.12); color: var(--accent2); }
+    .badge-down { background: rgba(255,77,109,.12); color: var(--danger); }
+    .badge-ok   { background: rgba(0,229,255,.12);  color: var(--accent); }
+
+    /* ── charts row ── */
+    .charts-row {
+      display: grid;
+      grid-template-columns: 1.6fr 1fr;
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 16px;
+    }
+
+    .panel-title { font-size: 13px; font-weight: 500; }
+    .panel-sub   { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    .legend {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .leg {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .leg-dot { width: 8px; height: 8px; border-radius: 2px; }
+
+    /* ── gauge ── */
+    .gauge-container { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+
+    /* ── bottom row ── */
+    .bottom-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 14px;
+    }
+
+    /* ── map ── */
+    #map {
+      height: 240px;
+      border-radius: 8px;
+      overflow: hidden;
+      margin-top: 4px;
+    }
+
+    /* leaflet dark override */
+    .leaflet-tile { filter: brightness(.6) saturate(.5) hue-rotate(180deg); }
+    .leaflet-container { background: #0b0f1a; }
+
+    /* ── power bars ── */
+    .power-bars { display: flex; flex-direction: column; gap: 14px; margin-top: 4px; }
+
+    .pbar-row { }
+    .pbar-meta { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 5px; }
+    .pbar-meta span:first-child { color: var(--muted); }
+    .pbar-meta span:last-child { font-family: var(--font-num); font-size: 12px; }
+    .pbar-track { height: 6px; background: var(--border); border-radius: 4px; overflow: hidden; }
+    .pbar-fill { height: 100%; border-radius: 4px; transition: width .6s ease; }
+
+    /* ── alerts ── */
+    .alerts { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+
+    .alert-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      background: var(--surface);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12px;
+      border-left: 3px solid;
+    }
+
+    .alert-item.ok     { border-color: var(--accent2); }
+    .alert-item.warn   { border-color: var(--warn); }
+    .alert-item.danger { border-color: var(--danger); }
+
+    .alert-dot { width: 7px; height: 7px; border-radius: 50%; margin-top: 3px; flex-shrink: 0; }
+    .alert-item.ok .alert-dot     { background: var(--accent2); }
+    .alert-item.warn .alert-dot   { background: var(--warn); }
+    .alert-item.danger .alert-dot { background: var(--danger); }
+
+    .alert-msg { color: var(--text); line-height: 1.4; }
+    .alert-time { font-size: 10px; color: var(--muted); margin-top: 2px; font-family: var(--font-num); }
+
+    /* ── timestamp ── */
+    #timestamp { font-family: var(--font-num); font-size: 12px; color: var(--muted); }
+
+    /* ── responsive ── */
+    @media (max-width: 1100px) {
+      .metrics-grid { grid-template-columns: repeat(2,1fr); }
+      .charts-row { grid-template-columns: 1fr; }
+      .bottom-row { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 768px) {
+      .layout { grid-template-columns: 1fr; }
+      .sidebar {
+        position: fixed;
+        left: -260px;
+        top: 0;
+        width: 220px;
+        height: 100%;
+        z-index: 999;
+        transition: left 0.3s ease;
+      }
+      .sidebar.active {
+        left: 0;
+      }
+
+      #menu-toggle {
+        
+        display: block;
+      }
+
+      #menu-toggle {
+        transition: all 0.2s ease;
+      }
+
+      #menu-toggle:hover {
+        background: var(--card);
+        border-color: rgba(255,255,255,.15);
+      }
+
+      #menu-toggle:active {
+        transform: scale(0.92);
+        background: var(--surface);
+      }
+      #menu-toggle:focus {
+        outline: none;
+      }
+
+      #menu-toggle {
+        -webkit-tap-highlight-color: transparent; /* hilangin highlight biru di mobile */
+      }
+
+      button:focus {
+        outline: none;
+      }
+      .metrics-grid { grid-template-columns: repeat(2,1fr); }
+    }
+  </style>
+</head>
+<body>
+<div class="layout">
+<div id="overlay"></div>
+
+  <!-- ── SIDEBAR ── -->
+  <aside class="sidebar">
+    <div class="logo">
+      <div class="logo-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#0b0f1a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"/>
+          <circle cx="12" cy="12" r="4"/>
+          <line x1="12" y1="3" x2="12" y2="21"/>
+          <line x1="3" y1="12" x2="21" y2="12"/>
+          <line x1="5" y1="5" x2="19" y2="19"/>
+          <line x1="19" y1="5" x2="5" y2="19"/>
+        </svg>
+      </div>
+      <div>
+        <div class="logo-text">RaMon</div>
+        <div class="logo-sub">v1.0.0 — Prototype</div>
+      </div>
+    </div>
+
+    <span class="nav-label">Menu</span>
+
+    <div class="nav-item active">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+      Dashboard
+    </div>
+    <div class="nav-item">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+      Sensor Live
+    </div>
+    <div class="nav-item">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      Riwayat
+    </div>
+    <div class="nav-item">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+      Peta Tracking
+    </div>
+    <div class="nav-item">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 20V10"/><path d="M12 20V4"/><path d="M6 20v-6"/></svg>
+      Laporan
+    </div>
+
+    <span class="nav-label">Sistem</span>
+    <div class="nav-item">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93A10 10 0 0 0 4.93 19.07M4.93 4.93a10 10 0 0 1 14.14 14.14"/></svg>
+      Pengaturan
+    </div>
+
+    <div class="sidebar-footer">
+      <div class="vehicle-card">
+        <div class="vehicle-name">KMHE 2026</div>
+        <div class="vehicle-id">ID: Online Data Logger</div>
+        <div class="bat-mini">
+          <div class="bat-mini-label">
+            <span>Baterai</span>
+            <span id="bat-pct-side">63%</span>
+          </div>
+          <div class="bat-mini-track">
+            <div class="bat-mini-fill" id="bat-fill-side" style="width:63%"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ── MAIN ── -->
+  <main class="main">
+
+    <div class="topbar">
+      <button id="menu-toggle" style="
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 10px;
+      cursor: pointer;
+      ">
+        ☰
+      </button>
+
+      <div>
+        <div class="page-title">Dashboard Monitoring</div>
+        <div class="page-sub">Data real-time Mobil KMHE BEV Urban Concept</div>
+      </div>
+      <div style="display:flex; align-items:center; gap:12px;">
+        <span id="timestamp">--:--:--</span>
+        <div class="status-pill">
+          <div class="pulse"></div>
+          <span>LIVE — Terhubung</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- METRIC CARDS -->
+    <div class="metrics-grid">
+      <div class="metric speed">
+        <div class="metric-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+        </div>
+        <span class="metric-badge badge-up" id="badge-speed">▲ NAIK</span>
+        <div class="metric-label">Kecepatan</div>
+        <div class="metric-value" id="val-speed">72</div>
+        <div class="metric-unit">km/jam</div>
+      </div>
+
+      <div class="metric volt">
+        <div class="metric-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        </div>
+        <span class="metric-badge badge-ok" id="badge-volt">STABIL</span>
+        <div class="metric-label">Tegangan</div>
+        <div class="metric-value" id="val-volt">387</div>
+        <div class="metric-unit">Volt</div>
+      </div>
+
+      <div class="metric curr">
+        <div class="metric-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        </div>
+        <span class="metric-badge badge-ok" id="badge-curr">NORMAL</span>
+        <div class="metric-label">Arus</div>
+        <div class="metric-value" id="val-curr">142</div>
+        <div class="metric-unit">Ampere</div>
+      </div>
+
+      <div class="metric energy">
+        <div class="metric-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+        </div>
+        <span class="metric-badge badge-ok" id="badge-energy">EFISIEN</span>
+        <div class="metric-label">Konsumsi Energi</div>
+        <div class="metric-value" id="val-energy">18.4</div>
+        <div class="metric-unit">kWh / 100km</div>
+      </div>
+    </div>
+
+    <!-- CHARTS ROW -->
+    <div class="charts-row">
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <div class="panel-title">Grafik Real-Time</div>
+            <div class="panel-sub">30 detik terakhir</div>
+          </div>
+          <div class="legend">
+            <div class="leg"><div class="leg-dot" style="background:#00e5ff"></div>Kecepatan</div>
+            <div class="leg"><div class="leg-dot" style="background:#00ff9d"></div>Arus /10</div>
+            <div class="leg"><div class="leg-dot" style="background:#ffb800"></div>Tegangan /10</div>
+          </div>
+        </div>
+        <div style="position:relative;height:200px;">
+          <canvas id="lineChart" role="img" aria-label="Grafik kecepatan, arus, dan tegangan real-time">Data sensor real-time.</canvas>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <div class="panel-title">Distribusi Daya</div>
+            <div class="panel-sub">Saat ini</div>
+          </div>
+        </div>
+        <div style="position:relative;height:160px;">
+          <canvas id="donutChart" role="img" aria-label="Distribusi penggunaan daya motor">Distribusi daya.</canvas>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px;margin-top:12px;">
+          <div class="leg"><div class="leg-dot" style="background:#00e5ff"></div><span style="font-size:12px;color:var(--muted);">Motor Penggerak</span><span style="margin-left:auto;font-family:var(--font-num);font-size:11px;" id="d1">68%</span></div>
+          <div class="leg"><div class="leg-dot" style="background:#00ff9d"></div><span style="font-size:12px;color:var(--muted);">AC / Kabin</span><span style="margin-left:auto;font-family:var(--font-num);font-size:11px;" id="d2">18%</span></div>
+          <div class="leg"><div class="leg-dot" style="background:#ffb800"></div><span style="font-size:12px;color:var(--muted);">Elektronik</span><span style="margin-left:auto;font-family:var(--font-num);font-size:11px;" id="d3">9%</span></div>
+          <div class="leg"><div class="leg-dot" style="background:#a78bfa"></div><span style="font-size:12px;color:var(--muted);">Lainnya</span><span style="margin-left:auto;font-family:var(--font-num);font-size:11px;" id="d4">5%</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- BOTTOM ROW -->
+    <div class="bottom-row">
+
+      <!-- MAP -->
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <div class="panel-title">Tracking GPS</div>
+            <div class="panel-sub" id="gps-coord">Lat: -7.2575 | Lng: 112.7521</div>
+          </div>
+          <span style="font-size:11px;background:rgba(0,229,255,.1);color:var(--accent);padding:3px 8px;border-radius:20px;font-family:var(--font-num);">GPS AKTIF</span>
+        </div>
+        <div id="map"></div>
+      </div>
+
+      <!-- POWER BARS -->
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <div class="panel-title">Status Baterai & Daya</div>
+            <div class="panel-sub">Kondisi sistem</div>
+          </div>
+        </div>
+        <div class="power-bars">
+          <div class="pbar-row">
+            <div class="pbar-meta">
+              <span>Kapasitas Baterai</span>
+              <span id="pb1-val" style="color:var(--accent);">63%</span>
+            </div>
+            <div class="pbar-track">
+              <div class="pbar-fill" id="pb1" style="width:63%;background:linear-gradient(90deg,#00ff9d,#00e5ff);"></div>
+            </div>
+          </div>
+          <div class="pbar-row">
+            <div class="pbar-meta">
+              <span>Daya Output</span>
+              <span id="pb2-val" style="color:var(--accent2);">55.1 kW</span>
+            </div>
+            <div class="pbar-track">
+              <div class="pbar-fill" id="pb2" style="width:55%;background:var(--accent2);"></div>
+            </div>
+          </div>
+          <div class="pbar-row">
+            <div class="pbar-meta">
+              <span>Suhu Motor</span>
+              <span id="pb3-val" style="color:var(--warn);">42°C</span>
+            </div>
+            <div class="pbar-track">
+              <div class="pbar-fill" id="pb3" style="width:42%;background:var(--warn);"></div>
+            </div>
+          </div>
+          <div class="pbar-row">
+            <div class="pbar-meta">
+              <span>Suhu Baterai</span>
+              <span id="pb4-val" style="color:var(--accent);">35°C</span>
+            </div>
+            <div class="pbar-track">
+              <div class="pbar-fill" id="pb4" style="width:35%;background:var(--accent);"></div>
+            </div>
+          </div>
+          <div class="pbar-row">
+            <div class="pbar-meta">
+              <span>Efisiensi Regeneratif</span>
+              <span id="pb5-val" style="color:#a78bfa;">72%</span>
+            </div>
+            <div class="pbar-track">
+              <div class="pbar-fill" id="pb5" style="width:72%;background:#a78bfa;"></div>
+            </div>
+          </div>
+          <div class="pbar-row">
+            <div class="pbar-meta">
+              <span>Estimasi Jarak Tersisa</span>
+              <span id="pb6-val" style="color:var(--text);">184 km</span>
+            </div>
+            <div class="pbar-track">
+              <div class="pbar-fill" id="pb6" style="width:63%;background:var(--border);"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ALERTS -->
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <div class="panel-title">Notifikasi Sistem</div>
+            <div class="panel-sub">Update otomatis</div>
+          </div>
+        </div>
+        <div class="alerts" id="alerts">
+          <div class="alert-item ok">
+            <div class="alert-dot"></div>
+            <div>
+              <div class="alert-msg">Sistem baterai normal, BMS bekerja optimal</div>
+              <div class="alert-time">00:00:01</div>
+            </div>
+          </div>
+          <div class="alert-item ok">
+            <div class="alert-dot"></div>
+            <div>
+              <div class="alert-msg">GPS terhubung, sinyal kuat (12 satelit)</div>
+              <div class="alert-time">00:00:01</div>
+            </div>
+          </div>
+          <div class="alert-item warn">
+            <div class="alert-dot"></div>
+            <div>
+              <div class="alert-msg">Suhu motor mendekati batas perhatian (60°C)</div>
+              <div class="alert-time">00:00:01</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </main>
+</div>
+
+<script>
+  // ── CLOCK ──
+  function updateClock() {
+    document.getElementById('timestamp').textContent =
+      new Date().toLocaleTimeString('id-ID');
+  }
+  setInterval(updateClock, 1000);
+  updateClock();
+
+  // ── MAP ──
+  const surabayaLat = -7.2575, surabayaLng = 112.7521;
+  const map = L.map('map', { zoomControl: false, attributionControl: false })
+               .setView([surabayaLat, surabayaLng], 14);
+
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+
+  const carIcon = L.divIcon({
+    html: `<div style="width:14px;height:14px;background:#00e5ff;border-radius:50%;border:2px solid #fff;box-shadow:0 0 8px #00e5ff;"></div>`,
+    iconSize: [14,14],
+    iconAnchor: [7,7],
+    className: ''
+  });
+
+  let carLat = surabayaLat, carLng = surabayaLng;
+  const carMarker = L.marker([carLat, carLng], { icon: carIcon }).addTo(map);
+  const routePoints = [[carLat, carLng]];
+  const routeLine = L.polyline(routePoints, { color: '#00e5ff', weight: 2, opacity: .7, dashArray: '6,4' }).addTo(map);
+
+  function moveCarSimulation() {
+    carLat += Math.sin(tick / 20) * 0.0003;
+    carLng += Math.cos(tick / 20) * 0.0003;
+    carMarker.setLatLng([carLat, carLng]);
+    routePoints.push([carLat, carLng]);
+    if (routePoints.length > 60) routePoints.shift();
+    routeLine.setLatLngs(routePoints);
+    document.getElementById('gps-coord').textContent =
+      `Lat: ${carLat.toFixed(4)} | Lng: ${carLng.toFixed(4)}`;
+  }
+
+  setInterval(moveCarSimulation, 1500);
+
+  // ── CHART.JS LINE ──
+  const lineLabels = [];
+  const lineSpeed = [], lineCurr = [], lineVolt = [];
+
+  for (let i = 30; i >= 0; i--) {
+    lineLabels.push(i + 's');
+    lineSpeed.push(60 + Math.sin(i / 5) * 10);
+    lineCurr.push(10 + Math.sin(i / 6) * 5);
+    lineVolt.push(39 + Math.sin(i / 8) * 2);
+  }
+
+  const lineCtx = document.getElementById('lineChart').getContext('2d');
+  const lineChart = new Chart(lineCtx, {
+    type: 'line',
+    data: {
+      labels: lineLabels,
+      datasets: [
+        { label: 'Kecepatan', data: lineSpeed, borderColor: '#00e5ff', backgroundColor: 'rgba(0,229,255,.05)', tension: .4, pointRadius: 0, borderWidth: 1.5, fill: true },
+        { label: 'Arus/10',   data: lineCurr, borderColor: '#00ff9d', backgroundColor: 'rgba(0,255,157,.03)', tension: .4, pointRadius: 0, borderWidth: 1.5, fill: true, borderDash:[4,3] },
+        { label: 'Volt/10',   data: lineVolt, borderColor: '#ffb800', backgroundColor: 'rgba(255,184,0,.03)',  tension: .4, pointRadius: 0, borderWidth: 1.5, fill: true, borderDash:[2,4] }
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false }, tooltip: { mode: 'index', intersect: false, backgroundColor: '#1a2235', borderColor: '#1f2d44', borderWidth: 1, titleFont: { family: 'Space Mono' }, bodyFont: { family: 'Space Mono', size: 11 } } },
+      scales: {
+        x: { ticks: { color: '#64748b', font: { size: 10, family: 'Space Mono' }, maxTicksLimit: 8 }, grid: { color: 'rgba(255,255,255,.04)' } },
+        y: { ticks: { color: '#64748b', font: { size: 10, family: 'Space Mono' } }, grid: { color: 'rgba(255,255,255,.04)' } }
+      }
+    }
+  });
+
+  // ── CHART.JS DONUT ──
+  const donutCtx = document.getElementById('donutChart').getContext('2d');
+  const donutChart = new Chart(donutCtx, {
+    type: 'doughnut',
+    data: {
+      labels: ['Motor','AC','Elektronik','Lainnya'],
+      datasets: [{ data: [68,18,9,5], backgroundColor: ['#00e5ff','#00ff9d','#ffb800','#a78bfa'], borderWidth: 0, hoverOffset: 4 }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      cutout: '72%',
+      plugins: { legend: { display: false }, tooltip: { backgroundColor: '#1a2235', borderColor: '#1f2d44', borderWidth: 1 } }
+    }
+  });
+
+  // ── LIVE DATA UPDATE ──
+  let spd = 70;
+  let volt = 390;
+  let curr = 120;
+  let enr = 18;
+  let bat = 65;
+
+  let tick = 0;
+  const alertMessages = [
+    { type: 'ok',     msg: 'Regenerative braking aktif, energi dipulihkan' },
+    { type: 'ok',     msg: 'Kecepatan optimal, konsumsi efisien' },
+    { type: 'warn',   msg: 'Kecepatan tinggi terdeteksi, perhatikan konsumsi' },
+    { type: 'ok',     msg: 'Sistem pendingin baterai bekerja normal' },
+    { type: 'warn',   msg: 'Tegangan sel baterai tidak merata, pantau BMS' },
+    { type: 'danger', msg: 'Arus puncak melebihi 190A, kurangi akselerasi' },
+    { type: 'ok',     msg: 'GPS fix stabil, 14 satelit terkunci' }
+  ];
+
+  function pushAlert(type, msg) {
+    const now = new Date().toLocaleTimeString('id-ID');
+    const container = document.getElementById('alerts');
+    const div = document.createElement('div');
+    div.className = `alert-item ${type}`;
+    div.innerHTML = `<div class="alert-dot"></div><div><div class="alert-msg">${msg}</div><div class="alert-time">${now}</div></div>`;
+    container.insertBefore(div, container.firstChild);
+    while (container.children.length > 5) container.removeChild(container.lastChild);
+  }
+
+  setInterval(() => {
+    tick++;
+    // speed
+    spd += Math.sin(tick / 10) * 2;
+    spd = Math.max(0, Math.min(120, spd));
+
+    // ampere
+    curr = 80 + spd * 0.8;
+
+    // voltage
+    volt = 400 - (curr * 0.05);
+
+    // energy consum
+    enr = 14 + (curr / 20) + (spd / 50);
+
+    // battery
+    bat -= 0.01;
+    bat = Math.max(10, bat);
+
+    // power
+    const pwr = (volt * curr / 1000);
+
+    // temp
+    const tmpM = 35 + (curr * 0.2);
+    const tmpB = 30 + (curr * 0.1);
+
+    // regen
+    const regen = spd < 40 ? 80 : 60;
+
+    // range
+    const dist = Math.round(bat * 2.9);
+
+    // power distrib
+    const d1 = Math.round(60 + spd * 0.1);
+    const d2 = 20;
+    const d3 = 10;
+    const d4 = 100 - d1 - d2 - d3;
+
+    // metric cards
+    document.getElementById('val-speed').textContent  = spd.toFixed(1);
+    document.getElementById('val-volt').textContent   = volt.toFixed(1);
+    document.getElementById('val-curr').textContent   = curr.toFixed(1);
+    document.getElementById('val-energy').textContent = enr.toFixed(1);
+
+    // badges
+    document.getElementById('badge-speed').textContent = spd > 90 ? '▲ TINGGI' : '● NORMAL';
+    document.getElementById('badge-speed').className   = 'metric-badge ' + (spd > 90 ? 'badge-down' : 'badge-ok');
+    document.getElementById('badge-volt').textContent  = volt < 380 ? '▼ RENDAH' : 'STABIL';
+    document.getElementById('badge-volt').className    = 'metric-badge ' + (volt < 380 ? 'badge-down' : 'badge-ok');
+    document.getElementById('badge-curr').textContent  = curr > 170 ? '▲ TINGGI' : 'NORMAL';
+    document.getElementById('badge-curr').className    = 'metric-badge ' + (curr > 170 ? 'badge-down' : 'badge-ok');
+    document.getElementById('badge-energy').textContent = enr < 18 ? 'EFISIEN' : '▲ BOROS';
+    document.getElementById('badge-energy').className   = 'metric-badge ' + (enr < 18 ? 'badge-ok' : 'badge-down');
+
+    // power bars
+    document.getElementById('pb1').style.width   = bat + '%';
+    document.getElementById('pb1-val').textContent = bat.toFixed(1) + '%';
+    document.getElementById('bat-pct-side').textContent = bat.toFixed(1) + '%';
+    document.getElementById('bat-fill-side').style.width = bat + '%';
+
+    const pwrPct = Math.min(100, Math.round(pwr / 80 * 100));
+    document.getElementById('pb2').style.width   = pwrPct + '%';
+    document.getElementById('pb2-val').textContent = pwr.toFixed(1) + ' kW';
+
+    document.getElementById('pb3').style.width   = Math.min(100, tmpM) + '%';
+    document.getElementById('pb3').style.background = tmpM > 65 ? '#ff4d6d' : tmpM > 55 ? '#ffb800' : '#00ff9d';
+    document.getElementById('pb3-val').style.color  = tmpM > 65 ? 'var(--danger)' : tmpM > 55 ? 'var(--warn)' : 'var(--accent2)';
+    document.getElementById('pb3-val').textContent  = tmpM.toFixed(1) + '°C';
+
+    document.getElementById('pb4').style.width   = Math.min(100, tmpB) + '%';
+    document.getElementById('pb4-val').textContent = tmpB.toFixed(1) + '°C';
+    document.getElementById('pb5').style.width   = regen + '%';
+    document.getElementById('pb5-val').textContent = regen.toFixed(1) + '%';
+    document.getElementById('pb6').style.width   = bat + '%';
+    document.getElementById('pb6-val').textContent = dist.toFixed(1) + ' km';
+
+    // line chart
+    lineLabels.shift(); lineLabels.push('0s');
+    lineSpeed.shift(); lineSpeed.push(spd);
+    lineCurr.shift();  lineCurr.push(Math.round(curr / 10));
+    lineVolt.shift();  lineVolt.push(Math.round(volt / 10));
+    lineChart.update('none');
+
+    // donut
+    donutChart.data.datasets[0].data = [d1, d2, d3, d4];
+    donutChart.update('none');
+    document.getElementById('d1').textContent = d1.toFixed(1) + '%';
+    document.getElementById('d2').textContent = d2.toFixed(1) + '%';
+    document.getElementById('d3').textContent = d3.toFixed(1) + '%';
+    document.getElementById('d4').textContent = Math.max(0,d4).toFixed(1) + '%';
+
+    // random alert every 5 ticks
+    if (tick % 5 === 0) {
+      const a = alertMessages[rand(0, alertMessages.length - 1)];
+      pushAlert(a.type, a.msg);
+    }
+  }, 1500);
+
+  const sidebar = document.querySelector('.sidebar');
+  const overlay = document.getElementById('overlay');
+
+  function toggleSidebar() {
+    sidebar.classList.toggle('active');
+    overlay.classList.toggle('active');
+  }
+
+  // klik tombol
+  document.getElementById('menu-toggle').addEventListener('click', toggleSidebar);
+
+  // klik luar sidebar
+  overlay.addEventListener('click', () => {
+    sidebar.classList.remove('active');
+    overlay.classList.remove('active');
+  });
+</script>
+</body>
+</html>
